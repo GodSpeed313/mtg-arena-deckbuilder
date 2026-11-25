@@ -81,6 +81,91 @@ class DeckReviewTests(unittest.TestCase):
         self.assertEqual(proposed["proposed_deck"]["report_type"], "Deck")
         self.assertEqual(review.exit_code(report), 0)
 
+    def test_arena_id_json_preserves_exact_printings_zones_and_report(self):
+        card = self.fx["cards"][0]
+        self.deck.write_text(self.deck.read_text() +
+                            f"\nSideboard\n1 {card['name']} (FIX) {card['title_id']}\n",
+                            encoding="utf-8")
+        original = self.run_review()
+        zones = {z: [{"cardId": r["arena_id"], "quantity": r["quantity"]}
+                     for r in rows] for z, rows in original["baseline"]["zones"].items()}
+        zones["companions"] = None
+        self.write(self.deck, zones)
+        before = self.deck.read_bytes(), self.db.read_bytes()
+        actual = self.run_review(input_format="arena-id-json")
+        self.assertEqual(actual, original)
+        self.assertEqual(before, (self.deck.read_bytes(), self.db.read_bytes()))
+
+    def test_arena_id_json_is_explicit_and_fail_closed(self):
+        from services.arena_id_deck_input import import_arena_id_json
+        good = {"main": [{"cardId": 101, "quantity": 1}], "sideboard": None,
+                "commander": [{"cardId": 201, "quantity": 1}], "companions": []}
+        with closing(sqlite3.connect(self.db)) as con:
+            result = import_arena_id_json(json.dumps(good), con)
+            self.assertTrue(result.ok)
+            self.assertEqual(result.deck.commander, {201: 1})
+            bad = ["{", '{"main":[],"main":[]}', '{"main":NaN}',
+                   json.dumps({**good, "companions": [{"cardId": 101, "quantity": 1}]}),
+                   json.dumps({**good, "extra": 1}), '{}']
+            for row in [{"cardId": True, "quantity": 1}, {"cardId": 101, "quantity": False},
+                        {"cardId": "101", "quantity": 1}, {"cardId": 101, "quantity": 1.5},
+                        {"cardId": 101, "quantity": 0}, {"cardId": 999999, "quantity": 1}]:
+                bad.append(json.dumps({"main": [row]}))
+            bad.append(json.dumps({"main": good["main"] * 2}))
+            for text in bad:
+                with self.subTest(text=text):
+                    result = import_arena_id_json(text, con)
+                    self.assertFalse(result.ok)
+                    self.assertEqual(result.deck, Deck())
+        self.write(self.deck, good)
+        self.assertIsNone(self.run_review()["baseline"])
+        self.write(self.deck, {"main": [{"cardId": 999999, "quantity": 1}]})
+        result = self.run_review(input_format="arena-id-json")
+        self.assertEqual(result["run_status"], "input_error")
+        self.assertNotIn("analysis", result["artifacts"])
+        self.assertEqual(self.run_review(input_format=[])["run_status"], "input_error")
+
+    def test_arena_id_json_cli_opt_in(self):
+        original = self.run_review()
+        self.write(self.deck, {z: [{"cardId": r["arena_id"], "quantity": r["quantity"]}
+                                  for r in rows] for z, rows in original["baseline"]["zones"].items()})
+        output = io.StringIO()
+        with redirect_stdout(output):
+            code = workbench.main(["--database", str(self.db), "review-deck", str(self.deck),
+                                   "--input-format", "arena-id-json", "--json"])
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads(output.getvalue())["baseline"], original["baseline"])
+
+    def test_arena_id_json_never_substitutes_same_title_printing(self):
+        from services.arena_id_deck_input import import_arena_id_json
+        with closing(sqlite3.connect(self.db)) as con:
+            canonical.load_printings(con, [CardPrinting(199, 1, "ALT", "9", "rare")])
+            result = import_arena_id_json('{"main":[{"cardId":199,"quantity":2}]}', con)
+            self.assertTrue(result.ok)
+            self.assertEqual(result.deck.main, {199: 2})
+
+    def test_crimson_forest_frozen_json_shape_and_identity(self):
+        import hashlib
+        from mtgadb.deck_identity import build_deck_snapshot_identity
+        from services.arena_id_deck_input import import_arena_id_json
+        source = Path(__file__).parent / "fixtures/benchmarks/v2/decks/crimson_forest.json"
+        raw = source.read_bytes()
+        self.assertEqual(hashlib.sha256(raw).hexdigest(),
+                         "01c9d061f9a2a6f6ded26851390c8a3e929d3cd9ba890fce297ae540fa59c7fb")
+        data = json.loads(raw)
+        zones = {z: {r["cardId"]: r["quantity"] for r in (data[z] or [])}
+                 for z in ("main", "sideboard", "commander")}
+        with closing(sqlite3.connect(self.db)) as con:
+            # Synthetic catalog: exercise real frozen encoding, not production recognition.
+            canonical.load_printings(con, [CardPrinting(aid, 1, "FIX", str(aid), "common")
+                                          for aid in zones["main"]])
+            result = import_arena_id_json(raw.decode("utf-8"), con)
+            self.assertTrue(result.ok)
+            self.assertEqual(result.deck.size(), 60)
+            self.assertEqual(build_deck_snapshot_identity(result.deck),
+                             build_deck_snapshot_identity(Deck(**zones)))
+        self.assertEqual(source.read_bytes(), raw)
+
     def test_token_family_positive(self):
         self.theme("token")
         spec = deepcopy(self.fx["proposal"])

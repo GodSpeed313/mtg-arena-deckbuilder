@@ -180,7 +180,7 @@ def _baseline(deck, con):
 
 def review_deck(deck_path, *, database_path, format_name=None, colors=None,
                 preference_policy_path=None, proposal_policy_path=None,
-                candidate_limit=50, observe_timings=False):
+                candidate_limit=50, observe_timings=False, input_format="arena-text"):
     """Read files once and return a detached Deck Review Report v1.
 
     Policy paths contain declarations, not previously normalized artifacts.
@@ -194,6 +194,8 @@ def review_deck(deck_path, *, database_path, format_name=None, colors=None,
                 "proposal_resource_mode": "unlimited", "validation_context_projection": None}, observe_timings is True)
 
     def inputs():
+        if type(input_format) is not str or input_format not in {"arena-text", "arena-id-json"}:
+            raise ValueError("unsupported deck input format")
         if type(observe_timings) is not bool or (candidate_limit is not None and
             (type(candidate_limit) is not int or candidate_limit <= 0)):
             raise ValueError("candidate limit must be a positive integer or all; timings must be boolean")
@@ -247,7 +249,11 @@ def review_deck(deck_path, *, database_path, format_name=None, colors=None,
             if format is not None:
                 rules = DeckRules.from_format(format, allowed_colors=allowed_colors)
                 run.report["input_context"]["validation_context_projection"] = project({"format": format, "rules": rules, "mode": "unlimited"})
-        parsed = run.call("import", lambda: import_arena_deck(text, con))
+        if input_format == "arena-id-json":
+            from services.arena_id_deck_input import import_arena_id_json
+            parsed = run.call("import", lambda: import_arena_id_json(text, con))
+        else:
+            parsed = run.call("import", lambda: import_arena_deck(text, con))
         if parsed is None:
             return run.report
         run.report["artifacts"]["import_issues"] = [asdict(issue) for issue in parsed.issues]
