@@ -180,7 +180,8 @@ def _baseline(deck, con):
 
 def review_deck(deck_path, *, database_path, format_name=None, colors=None,
                 preference_policy_path=None, proposal_policy_path=None,
-                candidate_limit=50, observe_timings=False, input_format="arena-text"):
+                candidate_limit=50, observe_timings=False, input_format="arena-text",
+                opportunity_mode=False):
     """Read files once and return a detached Deck Review Report v1.
 
     Policy paths contain declarations, not previously normalized artifacts.
@@ -193,7 +194,17 @@ def review_deck(deck_path, *, database_path, format_name=None, colors=None,
                 "candidate_limit_per_need": candidate_limit if type(candidate_limit) is int else None, "ownership": "unknown",
                 "proposal_resource_mode": "unlimited", "validation_context_projection": None}, observe_timings is True)
 
+    if opportunity_mode is True:
+        from services.opportunities import VERSION
+        run.report["opportunity_mode_version"] = VERSION
+        run.report["stages"].insert(-1, {"name": "opportunities", "state": "skipped",
+            "artifact_ref": None, "diagnostic": {"code": "dependency_unavailable", "message": "Inputs required."}})
+
     def inputs():
+        if type(opportunity_mode) is not bool:
+            raise ValueError("opportunity mode must be boolean")
+        if opportunity_mode and proposal_policy_path is not None:
+            raise ValueError("opportunity mode does not accept proposal policies")
         if type(input_format) is not str or input_format not in {"arena-text", "arena-id-json"}:
             raise ValueError("unsupported deck input format")
         if type(observe_timings) is not bool or (candidate_limit is not None and
@@ -273,6 +284,13 @@ def review_deck(deck_path, *, database_path, format_name=None, colors=None,
         run.call("diagnosis", lambda: diagnose_analysis(analysis), artifact="diagnosis")
         if format_name is not None and format is None:
             return run.report  # Never substitute unknown context for an invalid requested format.
+        if opportunity_mode:
+            from services.opportunities import consider_opportunities
+            run.call("opportunities", lambda: consider_opportunities(analysis, deck, con,
+                format_name=None if format is None else format.name, allowed_colors=allowed_colors,
+                limit_per_opportunity=candidate_limit, preference_policy=policies.get("preference_policy")),
+                artifact="opportunities")
+            return run.report
         candidates = run.call("candidates", lambda: discover_candidates(analysis, deck, con,
             format_name=None if format is None else format.name, allowed_colors=allowed_colors,
             limit_per_need=candidate_limit), artifact="candidates")

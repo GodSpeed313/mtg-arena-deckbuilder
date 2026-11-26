@@ -190,126 +190,13 @@ def discover_candidates(
             if evidence:
                 matches.append((card, evidence))
 
-        excluded = Counter()
-        unresolved = Counter()
-        included = []
-        for card, evidence in matches:
-            reasons = []
-            known_printings = printings.get(card.title_id, [])
-
-            if format is None:
-                format_fact = {
-                    "status": "unknown",
-                    "format": None,
-                    "eligible_printing_ids": [],
-                    "reason": "no_format_context",
-                }
-            elif card.title_id not in legal_title_ids:
-                reasons.append("format_illegal")
-                format_fact = None
-            else:
-                explicitly_allowed = (
-                    format.allowed_title_ids is not None
-                    and card.title_id in format.allowed_title_ids
-                )
-                eligible_printings = [
-                    printing["arena_id"] for printing in known_printings
-                    if not format.legal_sets
-                    or explicitly_allowed
-                    or printing["set_code"] in format.legal_sets
-                ]
-                format_fact = {
-                    "status": "legal",
-                    "format": format.name,
-                    "eligible_printing_ids": eligible_printings,
-                    "reason": "validator_backed_format_rules",
-                }
-
-            if allowed_colors is None:
-                color_fact = {
-                    "status": "not_applicable",
-                    "allowed_colors": None,
-                    "card_color_identity": card.color_identity,
-                }
-            elif set(card.color_identity) <= set(allowed_colors):
-                color_fact = {
-                    "status": "compatible",
-                    "allowed_colors": "".join(sorted(allowed_colors)),
-                    "card_color_identity": card.color_identity,
-                }
-            else:
-                reasons.append("color_identity_incompatible")
-                color_fact = None
-
-            limit = card_copy_limit(card.name, card.rules_text)
-            if format is not None and card.title_id in format.individual_card_quotas:
-                format_limit = format.individual_card_quotas[card.title_id]
-                limit = format_limit if limit is None else min(limit, format_limit)
-            current = current_counts[card.title_id]
-            if limit is not None and current >= limit:
-                reasons.append("playset_cap_reached")
-                playset_fact = None
-            else:
-                playset_fact = {
-                    "status": "unlimited" if limit is None else "capacity_available",
-                    "current_deck_copies": current,
-                    "copy_limit": limit,
-                    "remaining_capacity": None if limit is None else limit - current,
-                }
-
-            if (
-                format is not None
-                and source["zone"] == "commander"
-                and format.allowed_commander_title_ids is not None
-                and card.title_id not in format.allowed_commander_title_ids
-            ):
-                reasons.append("commander_not_allowed")
-
-            if reasons:
-                excluded.update(set(reasons))
-                continue
-
-            if collection is None:
-                ownership_fact = {"status": "unknown", "owned_copies": None}
-            else:
-                ownership_fact = {
-                    "status": "known",
-                    "owned_copies": sum(
-                        collection.cards.get(printing["arena_id"], 0)
-                        for printing in known_printings
-                    ),
-                }
-            unresolved_dimensions = []
-            if format is None:
-                unresolved_dimensions.append("format_legality")
-                unresolved["format_legality_unknown"] += 1
-            if not known_printings:
-                unresolved_dimensions.append("printing_availability")
-                unresolved["printing_availability_unknown"] += 1
-            included.append({
-                "title_id": card.title_id,
-                "name": card.name,
-                "matching_feature_evidence": deepcopy(evidence),
-                "source_need": deepcopy(source),
-                "known_printings": deepcopy(known_printings),
-                "eligibility_status": (
-                    "eligibility_unknown" if unresolved_dimensions else "eligible"
-                ),
-                "eligibility": {
-                    "required_feature": {
-                        "status": "matched",
-                        "feature_rule_ids": retrieval(source)["feature_rule_ids"],
-                        "matching_semantics": retrieval(source)["matching_semantics"],
-                        "relationship": relationship,
-                    },
-                    "format_legality": format_fact,
-                    "color_identity": color_fact,
-                    "playset": playset_fact,
-                    "ownership": ownership_fact,
-                    "crafting": {"status": "not_evaluated"},
-                },
-                "unresolved_eligibility": unresolved_dimensions,
-            })
+        included, excluded, unresolved = candidate_rows(
+            matches, con=con, format=format, legal_title_ids=legal_title_ids,
+            allowed_colors=allowed_colors, collection=collection, printings=printings,
+            current_counts=current_counts, zone=source["zone"],
+            required_feature=retrieval(source))
+        for item in included:
+            item["source_need"] = deepcopy(source)
 
         included.sort(key=lambda item: (item["name"].casefold(), item["title_id"]))
         matched_included = len(included)
@@ -338,3 +225,132 @@ def discover_candidates(
         collection=collection,
         ignored=ignored,
     )
+
+
+def candidate_rows(matches, *, con, format, legal_title_ids, allowed_colors,
+                   collection, printings, current_counts, zone, required_feature, exclusion_records=None):
+    """Shared neutral eligibility rules; no need/opportunity semantics or ranking."""
+    excluded = Counter()
+    unresolved = Counter()
+    included = []
+    for card, evidence in matches:
+        reasons = []
+        known_printings = printings.get(card.title_id, [])
+
+        if format is None:
+            format_fact = {
+                "status": "unknown",
+                "format": None,
+                "eligible_printing_ids": [],
+                "reason": "no_format_context",
+            }
+        elif card.title_id not in legal_title_ids:
+            reasons.append("format_illegal")
+            format_fact = None
+        else:
+            explicitly_allowed = (
+                format.allowed_title_ids is not None
+                and card.title_id in format.allowed_title_ids
+            )
+            eligible_printings = [
+                printing["arena_id"] for printing in known_printings
+                if not format.legal_sets
+                or explicitly_allowed
+                or printing["set_code"] in format.legal_sets
+            ]
+            format_fact = {
+                "status": "legal",
+                "format": format.name,
+                "eligible_printing_ids": eligible_printings,
+                "reason": "validator_backed_format_rules",
+            }
+
+        if allowed_colors is None:
+            color_fact = {
+                "status": "not_applicable",
+                "allowed_colors": None,
+                "card_color_identity": card.color_identity,
+            }
+        elif set(card.color_identity) <= set(allowed_colors):
+            color_fact = {
+                "status": "compatible",
+                "allowed_colors": "".join(sorted(allowed_colors)),
+                "card_color_identity": card.color_identity,
+            }
+        else:
+            reasons.append("color_identity_incompatible")
+            color_fact = None
+
+        limit = card_copy_limit(card.name, card.rules_text)
+        if format is not None and card.title_id in format.individual_card_quotas:
+            format_limit = format.individual_card_quotas[card.title_id]
+            limit = format_limit if limit is None else min(limit, format_limit)
+        current = current_counts[card.title_id]
+        if limit is not None and current >= limit:
+            reasons.append("playset_cap_reached")
+            playset_fact = None
+        else:
+            playset_fact = {
+                "status": "unlimited" if limit is None else "capacity_available",
+                "current_deck_copies": current,
+                "copy_limit": limit,
+                "remaining_capacity": None if limit is None else limit - current,
+            }
+
+        if (
+            format is not None
+            and zone == "commander"
+            and format.allowed_commander_title_ids is not None
+            and card.title_id not in format.allowed_commander_title_ids
+        ):
+            reasons.append("commander_not_allowed")
+
+        if reasons:
+            if exclusion_records is not None:
+                exclusion_records.append({"title_id": card.title_id, "name": card.name,
+                                          "reasons": sorted(set(reasons))})
+            excluded.update(set(reasons))
+            continue
+
+        if collection is None:
+            ownership_fact = {"status": "unknown", "owned_copies": None}
+        else:
+            ownership_fact = {
+                "status": "known",
+                "owned_copies": sum(
+                    collection.cards.get(printing["arena_id"], 0)
+                    for printing in known_printings
+                ),
+            }
+        unresolved_dimensions = []
+        if format is None:
+            unresolved_dimensions.append("format_legality")
+            unresolved["format_legality_unknown"] += 1
+        if not known_printings:
+            unresolved_dimensions.append("printing_availability")
+            unresolved["printing_availability_unknown"] += 1
+        included.append({
+            "title_id": card.title_id,
+            "name": card.name,
+            "matching_feature_evidence": deepcopy(evidence),
+            "known_printings": deepcopy(known_printings),
+            "eligibility_status": (
+                "eligibility_unknown" if unresolved_dimensions else "eligible"
+            ),
+            "eligibility": {
+                "required_feature": {
+                    "status": "matched",
+                    "feature_rule_ids": required_feature["feature_rule_ids"],
+                    "matching_semantics": required_feature["matching_semantics"],
+                    "relationship": required_feature["relationship"],
+                },
+                "format_legality": format_fact,
+                "color_identity": color_fact,
+                "playset": playset_fact,
+                "ownership": ownership_fact,
+                "crafting": {"status": "not_evaluated"},
+            },
+            "unresolved_eligibility": unresolved_dimensions,
+        })
+
+    return included, excluded, unresolved

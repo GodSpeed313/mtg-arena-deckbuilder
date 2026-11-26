@@ -194,6 +194,15 @@ def render_text(report):
         lines.append(json.dumps(artifacts["presentation"]["review_artifact"], sort_keys=True, ensure_ascii=False, indent=2))
     if report["observations"] is not None:
         lines.append("Performance observations: " + json.dumps(report["observations"], sort_keys=True))
+    if "opportunity_mode_version" in report:
+        lines.append("Opportunity mode: " + report["opportunity_mode_version"])
+        for pool in artifacts.get("opportunities", {}).get("pools", []):
+            lines.append("Opportunity " + pool["source_opportunity"]["finding"]["finding_id"] +
+                         ": " + json.dumps(pool["summary"], sort_keys=True))
+            for candidate in pool["candidates"]:
+                lines.append(candidate["name"] + ": " + candidate["evaluation"]["outcome"] +
+                             "; eligibility " + candidate["eligibility_status"])
+        lines += artifacts.get("opportunities", {}).get("limitations", [])
     lines += report["limitations"]
     lines.append("This is a summary. Use --json for full owner evidence, comparisons, fit signals, policy traces, and limitations.")
     return "\n".join(lines)

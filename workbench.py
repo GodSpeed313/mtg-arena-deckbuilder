@@ -187,7 +187,7 @@ def review_deck_command(args: argparse.Namespace) -> int:
                         colors=args.colors, preference_policy_path=args.preference_policy,
                         proposal_policy_path=args.proposal_policy,
                         candidate_limit=args.candidate_limit, observe_timings=args.timings,
-                        input_format=args.input_format)
+                        input_format=args.input_format, opportunity_mode=args.opportunities)
     render_start = perf_counter_ns() if args.timings else None
     rendered = render_review_json(report) if args.json else render_review_text(report)
     render_elapsed = perf_counter_ns() - render_start if args.timings else None
@@ -271,6 +271,7 @@ def parser() -> argparse.ArgumentParser:
     review.add_argument("deck", type=Path)
     review.add_argument("--input-format", choices=("arena-text", "arena-id-json"),
                         default="arena-text", help="explicit deck encoding; never auto-detected")
+    review.add_argument("--opportunities", action="store_true", help="opt-in opportunity consideration only; no proposals")
     review.add_argument("--format", help="explicit format loaded in the canonical database")
     review.add_argument("--colors", help="explicit distinct uppercase WUBRG restriction")
     review.add_argument("--preference-policy", type=Path, help="explicit #6C declaration JSON")
