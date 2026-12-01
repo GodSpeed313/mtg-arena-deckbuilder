@@ -60,7 +60,10 @@ def build_report(rows, unresolved, bindings):
     size = sum(r['quantity'] for r in main)+missing
     sources_by_color = {color:{'confirmed':0,'partial_only':0} for color in 'WUBRGC'}
     any_color = {'confirmed':0,'partial_only':0}
-    entries = {'always_tapped':0,'conditional_tapped':0,'unknown':0}
+    entries = {'always_tapped':0,'conditional_tapped':0,'no_entry_clause':0,'unknown':0}
+    diagnostics = {k:0 for k in ('no_recognized_production','recognized_with_possible_mana_unknown',
+                                 'recognized_with_entry_or_other_unknowns','recognized_without_unknowns')}
+    unknown_kinds = {k:0 for k in ('entry_clause','possible_mana_unrecognized','other')}
     lands, options, facts, unknown = 0, 0, [], []
     for row in main:
         card=row['card']; binding=bindings.bind(card); f=mana_facts(card,binding); n=row['quantity']
@@ -71,6 +74,9 @@ def build_report(rows, unresolved, bindings):
         f.update(quantity=n,arena_id=row['arena_id']);facts.append(f)
         if f['full_land_copy']:
             lands+=n;entries[f['entry']['status']]+=n
+            diagnostics[f['production_diagnostic']]+=n
+            for u in f['unknowns']:
+                unknown_kinds[u['kind']]+=n
             for color in sources_by_color:
                 statuses=[a['status'] for a in f['abilities'] if color in a['output']]
                 if statuses:
@@ -87,6 +93,8 @@ def build_report(rows, unresolved, bindings):
             'sources_per_color':sources_by_color,'any_color_sources':any_color,
             'source_count_note':'Distinct copies per color, not mana amounts. Alternatives count toward each color; any-color sources are separate. Partial-only counts do not overlap confirmed counts for the same color.',
             'pip_demand':colored_pips(rows),'entry_counts':entries,'unknown_lands':unknown,
+            'production_diagnostic_copies':diagnostics,'unknown_line_copy_counts':unknown_kinds,
+            'diagnostic_note':'Possible mana is lexical triage, not production; other does not establish non-mana. no_entry_clause is not guaranteed untapped. Counts cover full main-deck land copies.',
             'unresolved_cards':unresolved,'land_facts':facts,
             'land_drop':probabilities(size,lands,complete=missing==0)}
 

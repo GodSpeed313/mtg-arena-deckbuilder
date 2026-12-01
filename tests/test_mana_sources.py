@@ -3,6 +3,7 @@ from contextlib import redirect_stdout
 from fractions import Fraction
 import io
 import json
+import os
 from pathlib import Path
 import sqlite3
 import unittest
@@ -13,19 +14,20 @@ from services.mana_sources import (mana_facts, entry_evidence, colored_pips,
 from services.mana_source_report import deck_rows, build_report
 
 
-def example(name, text='', subtypes=(), linked=False, primary=1, types='Land', **extra):
+def example(name, text='', subtypes=(), linked=False, primary=1, types='Land', basic=False, complete=True, **extra):
     card=dict(title_id=1,name=name,rules_text=text,types=types,source_printing_id=101,anomaly_count=0)
     card.update(extra)
     binding=dict(source_printing_id=101,title_id=1,subtypes=list(subtypes),types=types.split(),
-                 linked=linked,primary=primary,partners=[],raw_layout_code=9 if linked else 0)
+                 linked=linked,primary=primary,partners=[],raw_layout_code=9 if linked else 0,
+                 basic=basic,entry_source_complete=complete,no_visible_abilities=not text)
     return mana_facts(card,binding)
 
 
 class ManaSourceTests(unittest.TestCase):
     def test_empty_basic_and_typed_nonbasic(self):
-        forest=example('Forest',subtypes=['Forest'])
+        forest=example('Forest',subtypes=['Forest'],basic=True)
         self.assertEqual(forest['abilities'][0]['output'],['G'])
-        self.assertEqual(forest['entry']['status'],'unknown')
+        self.assertEqual(forest['entry']['status'],'no_entry_clause')
         vista=example('Canopy Vista','This land enters tapped unless you control two or more basic lands.', ['Forest','Plains'])
         self.assertEqual([a['output'] for a in vista['abilities']],[['G'],['W']])
         self.assertEqual(vista['entry']['status'],'conditional_tapped')
@@ -119,32 +121,142 @@ class ManaSourceTests(unittest.TestCase):
             self.assertEqual(workbench.main(['normalize','deck.txt']),0)
         self.assertEqual(out.getvalue(),'Deck\n1 Forest\n')
 
-    def test_frozen_deck_pips_identical_to_existing_rule(self):
+    def test_portable_pip_fixtures_identical_to_existing_rule(self):
         from services.deck_evaluation import automatic_flags
-        root=Path('C:/MTG-Source-Preservation')
-        db=root/'candidates/2026-10-24-r1/canonical-candidate.db'
-        st=root/'structural-facts/run15-20261102T174626Z/structural-facts-v1.sqlite'
-        if not db.exists() or not st.exists():
-            self.skipTest('preserved external sources unavailable')
-        with sources(db,st) as (con,store,hashes):
-            for slug in ['dragon-love','earth-danger','crimson-forest']:
-                e=json.loads((root/'reviews/opportunity-recs-1'/f'{slug}.execution.json').read_text())
-                path=Path(e['argv'][e['argv'].index('review-deck')+1])
-                fmt=e['argv'][e['argv'].index('--input-format')+1]
-                rows,missing=deck_rows(path.read_text(encoding='utf-8-sig'),con,fmt)
-                self.assertFalse(missing)
-                expected=automatic_flags(rows)['mana_balance']['measurements']['colored_symbol_mentions']
-                self.assertEqual({k:v for k,v in colored_pips(rows)['counts'].items() if v},expected)
-            for name,marker in [('MTG_Peer_Review_Pawns_Research_2026-11-24.md','## Appendix A:'),
-                                ('MTG_Rakdos_Revision_Provenance_and_Event_Ledger_2026-11-24.md','### 1.3 Revised list')]:
-                path=Path('C:/Users/User/Downloads')/name
-                text=path.read_text(encoding='utf-8-sig').split(marker,1)[1].split('```',2)[1]
-                rows,missing=deck_rows(text,con,'arena-text')
-                expected=automatic_flags(rows)['mana_balance']['measurements']['colored_symbol_mentions']
-                self.assertEqual({k:v for k,v in colored_pips(rows)['counts'].items() if v},expected)
+        cases = [
+            ([(2,'main','Instant','{W/U}{2/B}{R}{R}')],dict(W=2,U=2,B=2,R=4),0),
+            ([(3,'main','Creature','{G}{G}'),(4,'sideboard','Instant','{U}')],dict(G=6),0),
+            ([(2,'main','Land','{R}'),(1,'main','Instant','')],{},1),
+            ([(2,'main','Creature','{B/P}{W/B}'),(1,'commander','Creature','{G}')],dict(B=4,W=2),0),
+            ([(1,'main','','{U}'),(2,'main','Artifact','{3}'),(1,'main','Sorcery','{X}{C}{U}')],dict(U=1),0),
+        ]
+        for specs,expected,missing in cases:
+            with self.subTest(specs=specs):
+                rows=[dict(zone=z,quantity=q,arena_id=i,title_id=i,basic=False,
+                           card=dict(name='Fixture',types=t,mana_cost=c,rules_text='',cmc=3))
+                      for i,(q,z,t,c) in enumerate(specs,1)]
+                ours=colored_pips(rows)
+                reference=automatic_flags(rows)['mana_balance']['measurements']['colored_symbol_mentions']
+                self.assertEqual({k:v for k,v in ours['counts'].items() if v},reference)
+                self.assertEqual(ours['counts'],{k:expected.get(k,0) for k in 'WUBRG'})
+                self.assertEqual(ours['missing_cost_copies'],missing)
+
+    def test_optional_integration_unavailable_is_explicit_skip(self):
+        with patch.dict(os.environ,{},clear=True):
+            with self.assertRaisesRegex(unittest.SkipTest,'not configured'):
+                historical_config()
+        with patch.dict(os.environ,{'MANA_SOURCES_INTEGRATION_CONFIG':'missing.json'}), \
+             patch.object(Path,'is_file',return_value=False):
+            with self.assertRaisesRegex(unittest.SkipTest,'unavailable'):
+                historical_config()
+        config=dict(database='missing.db',structural_store='missing.sqlite',decks=[])
+        with patch.dict(os.environ,{'MANA_SOURCES_INTEGRATION_CONFIG':'config.json'}), \
+             patch.object(Path,'is_file',side_effect=[True,False]), \
+             patch.object(Path,'read_text',return_value=json.dumps(config)):
+            with self.assertRaisesRegex(unittest.SkipTest,'unavailable'):
+                historical_config()
+
+    def test_all_eight_three_color_cases(self):
+        cases={'Savage Lands':'BRG','Frontier Bivouac':'GUR','Mystic Monastery':'URW',
+               'Nomad Outpost':'RWB','Opulent Palace':'BGU','Sandsteppe Citadel':'WBG',
+               'Oscorp Industries':'UBR','Urban Retreat':'GWU'}
+        for name,colors in cases.items():
+            with self.subTest(name=name):
+                line='{T}: Add {%s}, {%s}, or {%s}.' % tuple(colors)
+                f=example(name,'This land enters tapped.\n'+line)
+                a=f['abilities'][0]
+                self.assertEqual(a['output'],list(colors));self.assertTrue(a['alternatives'])
+                self.assertEqual(a['status'],'confirmed');self.assertFalse(a['any_color'])
+                self.assertEqual(a['text'],line);self.assertEqual(f['entry']['status'],'always_tapped')
+
+    def test_three_color_rejects_unsupported_shapes(self):
+        for line in ['{T}: Add {W}{U}{B}.','{T}: Add {W}, {U}, and {B}.',
+                     '{1}, {T}: Add {W}, {U}, or {B}.','{T}: Add {W}, {U}, or {X}.',
+                     '{T}: Add {W}, {U}, or {B}. Spend this mana only on creatures.',
+                     'Lands you control have "{T}: Add {W}, {U}, or {B}."',
+                     '{T}: Add three mana in any combination of colors.']:
+            with self.subTest(line=line):
+                f=example('Fixture',line)
+                self.assertFalse(f['abilities']);self.assertEqual(f['unknowns'][0]['text'],line)
+
+    def test_supported_absence_and_conservative_unknown_entry(self):
+        f=example('Fixture','{T}: Add {C}.')
+        self.assertEqual(f['entry']['status'],'no_entry_clause')
+        self.assertFalse(f['entry']['conditions_evaluated'])
+        self.assertIn('not guaranteed untapped',f['entry']['absence_basis'])
+        for kwargs in [dict(complete=False),dict(linked=True),dict(anomaly_count=1)]:
+            self.assertEqual(example('Fixture','{T}: Add {C}.',**kwargs)['entry']['status'],'unknown')
+        for text in ['', '{T}: Add {C}.\nIndestructible', '{T}: Add {C}. Spend this mana only on spells.']:
+            self.assertEqual(example('Fixture',text)['entry']['status'],'unknown')
+        self.assertEqual(example('Typed nonbasic',subtypes=['Forest'])['entry']['status'],'unknown')
+        self.assertEqual(example('Basic',subtypes=['Forest'],basic=True,complete=False)['entry']['status'],'unknown')
+
+    def test_unknown_precedence_text_and_provenance(self):
+        lines=['This land enters tapped unless you spent mana to cast it.','{T}: Add {C}.',
+               '{1}, {T}: Add {G}.','Additional ability.','Spend this mana only on spells.']
+        text='\n'.join(lines)
+        f=example('Fixture',text)
+        self.assertEqual(f['source_rules_text'],text)
+        self.assertEqual([u['text'] for u in f['unknowns']],[lines[i] for i in [0,2,3,4]])
+        self.assertEqual([u['source_index'] for u in f['unknowns']],[1,3,4,5])
+        self.assertEqual([u['kind'] for u in f['unknowns']],
+                         ['entry_clause','possible_mana_unrecognized','other','possible_mana_unrecognized'])
+        self.assertEqual(f['production_diagnostic'],'recognized_with_possible_mana_unknown')
+        blocked=example('Fixture',text,linked=True)
+        self.assertFalse(blocked['abilities'])
+        self.assertEqual([u['text'] for u in blocked['unknowns']],lines)
+        self.assertEqual([u['source_index'] for u in blocked['unknowns']],list(range(1,6)))
+        self.assertEqual(blocked['unknowns'][0]['kind'],'entry_clause')
+        self.assertEqual(blocked['source_rules_text'],text)
+        other=example('Fixture','{T}: Add {C}.\nIndestructible')
+        self.assertEqual(other['production_diagnostic'],'recognized_with_entry_or_other_unknowns')
+        self.assertEqual(example('Fixture','Add a counter.')['production_diagnostic'],'no_recognized_production')
+
+    def test_three_alternatives_count_each_source_copy_once(self):
+        from types import SimpleNamespace
+        card=dict(title_id=1,name='Fixture',types='Land',rules_text='{T}: Add {B}, {R}, or {G}.')
+        binding=dict(subtypes=[],linked=False,primary=1,partners=[])
+        report=build_report([dict(card=card,zone='main',quantity=2,arena_id=101)],[],
+                            SimpleNamespace(bind=lambda c:binding))
+        self.assertEqual(report['confirmed_land_copies'],2)
+        for color in 'BRG':
+            self.assertEqual(report['sources_per_color'][color]['confirmed'],2)
+        self.assertEqual(report['any_color_sources']['confirmed'],0)
 
     def test_structural_binding_rejects_wrong_title(self):
         binding=object.__new__(StructuralBindings)
         binding.components={101:dict(GrpId=101,TitleId=2)}
         with self.assertRaisesRegex(ValueError,'identity mismatch'):
             binding.bind(dict(title_id=1,source_printing_id=101))
+
+
+def historical_config():
+    value=os.environ.get('MANA_SOURCES_INTEGRATION_CONFIG')
+    if not value:
+        raise unittest.SkipTest('optional historical integration not configured')
+    path=Path(value)
+    if not path.is_file():
+        raise unittest.SkipTest('optional historical configuration unavailable')
+    config=json.loads(path.read_text(encoding='utf-8-sig'))
+    paths=[config['database'],config['structural_store']]+[d['input'] for d in config['decks']]
+    if not all(Path(p).is_file() for p in paths):
+        raise unittest.SkipTest('optional historical inputs unavailable')
+    return config
+
+
+class ManaSourceHistoricalIntegrationTests(unittest.TestCase):
+    def test_configured_five_deck_pips(self):
+        from services.deck_evaluation import automatic_flags
+        from services.mana_sources import file_hash
+        config=historical_config()
+        self.assertEqual(len(config['decks']),5)
+        with sources(config['database'],config['structural_store']) as (con,store,hashes):
+            for d in config['decks']:
+                with self.subTest(input=d['input']):
+                    self.assertEqual(file_hash(d['input']),d['sha256'])
+                    rows,missing=deck_rows(Path(d['input']).read_text(encoding='utf-8-sig'),con,d['format'])
+                    self.assertEqual(sum(r['quantity'] for r in missing if r['zone']=='main'),d['unresolved_main_copies'])
+                    reference=automatic_flags(rows)['mana_balance']['measurements']['colored_symbol_mentions']
+                    ours=colored_pips(rows)['counts']
+                    self.assertEqual({k:v for k,v in ours.items() if v},reference)
+                    self.assertEqual(ours,d['pip_counts'])

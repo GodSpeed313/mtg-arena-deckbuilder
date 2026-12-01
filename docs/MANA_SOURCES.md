@@ -1,4 +1,4 @@
-# Opt-in mana-source report (M2)
+# Opt-in mana-source report (M2.1)
 
 Run `python -B workbench.py --database <canonical.db> mana-sources <deck.txt>
 --structural-store <structural-facts.sqlite>`. For preserved Arena-ID zone JSON,
@@ -11,7 +11,9 @@ Canonical `source_printing_id` must bind exactly to structural `GrpId` and
 localizations, never color identity or a name. Mismatches fail closed.
 
 Only intrinsic subtype production and exact tap-only single-symbol, two-choice,
-or one-mana-of-any-color clauses are confirmed. Trailing text makes that output
+or one-mana-of-any-color clauses are confirmed. M2.1 also confirms exactly
+`{T}: Add {X}, {Y}, or {Z}.` with literal W/U/B/R/G/C symbols and no trailing
+text. This does not support extra costs, simultaneous outputs or granted text. Trailing text makes that output
 partial, with the exact remainder retained. Alternatives count each possible
 color once per copy, never as simultaneous mana. Any-color counts are separate;
 partial-only counts do not duplicate confirmed sources for the same color.
@@ -25,14 +27,42 @@ guessed. Nonprimary linked land faces never count as full land copies; a
 nonland front is not counted merely because a linked face is a land. Primary
 land type lines still count once even when their production is unknown.
 
-Entry clauses are quoted, not evaluated. No matching clause means unknown,
-never untapped. A later untap effect does not change the quoted entry clause.
+Entry clauses are quoted, not evaluated (`conditions_evaluated: false`).
+`no_entry_clause` requires complete bound structural fields, no hidden abilities,
+a primary unlinked nonanomalous source and fully confirmed text without unknown
+lines. Empty text qualifies only for a structurally Basic land with no visible
+abilities and intrinsic production. Incomplete, linked, anomalous, modal,
+partially recognized or ambiguous evidence stays unknown. This describes
+supported absence of an explicit clause, never guaranteed untapped entry.
+Existing entry clauses and their conditions remain verbatim; a later untap
+effect does not change them.
+
+The opt-in report version is `mana-sources.1.1`. Each fact retains full
+`source_rules_text`; each unknown retains its reason, text and one-based
+`source_index`, including blocked whole-card evidence split into lines. The
+`kind` precedence is `entry_clause` for already-captured entry evidence,
+`possible_mana_unrecognized` for whole words Add or mana (case insensitive),
+then `other`. These are lexical diagnostics: neither possible mana nor other
+establishes what an ability does, and neither creates recognized production.
+`production_diagnostic` separates no recognized production, recognized with
+possible mana unknowns, recognized with entry/other unknowns, and recognized
+without unknowns. Reports add `production_diagnostic_copies` (exclusive full
+main-land copy categories) and `unknown_line_copy_counts` (line occurrences
+weighted by copies), plus `no_entry_clause` in entry counts. Unknown lines
+remain available in `unknown_lands`; no utility interpretation is introduced.
 
 Pip demand repeats exactly the small loop in `deck_evaluation.automatic_flags`
 instead of invoking its unrelated analysis/scoring flags. Only main nonlands
 with known types contribute; each color in a hybrid symbol contributes once.
-The focused tests compare the counts against that existing function on all five
-preserved decks (external fixtures are required for that check).
+Portable handwritten fixtures compare explicit expected demands against both
+implementations, including hybrid costs, zones, missing types/costs and lands.
+Historical integration is separate and optional: set
+`MANA_SOURCES_INTEGRATION_CONFIG` to a JSON file with `database`,
+`structural_store`, and exactly five `decks`. Each deck specifies `input`,
+`format` (`arena-text` or `arena-id-json`), `sha256`, `unresolved_main_copies`
+and `pip_counts` (W/U/B/R/G). Missing configuration or inputs explicitly skips
+that integration test; malformed configuration or changed inputs fail. No
+personal paths or exported historical decks are required by unit tests.
 
 Land-drop probabilities use exact integer combinations and Fraction arithmetic,
 plus a four-decimal display. They assume random order, no mulligans, extra draws,

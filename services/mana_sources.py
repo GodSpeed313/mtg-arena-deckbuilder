@@ -8,7 +8,7 @@ from pathlib import Path
 import re
 import sqlite3
 
-VERSION = "mana-sources.1"
+VERSION = "mana-sources.1.1"
 BASIC_OUTPUTS = {"Plains": "W", "Island": "U", "Swamp": "B", "Mountain": "R", "Forest": "G"}
 ASSUMPTIONS = ["random order", "no mulligans", "no extra draws",
                "no Arena BO1 hand smoothing", "land count from type lines",
@@ -86,6 +86,13 @@ class StructuralBindings:
                              'Land' in self.labels(partner, 'Types', 'CardType')})
         return {'source_printing_id': pid, 'title_id': raw['TitleId'],
                 'subtypes': subtypes, 'types': types, 'primary': raw.get('IsPrimaryCard'),
+                'basic': 'Basic' in self.labels(raw, 'Supertypes', 'SuperType'),
+                'no_visible_abilities': raw.get('AbilityIds') == '',
+                'entry_source_complete': all(k in raw for k in (
+                    'AbilityIds', 'HiddenAbilityIds', 'Types', 'Subtypes', 'Supertypes',
+                    'LinkedFaceType', 'LinkedFaceGrpIds', 'IsPrimaryCard'))
+                    and raw['HiddenAbilityIds'] == '' and raw['IsPrimaryCard'] == 1
+                    and isinstance(card.get('rules_text'), str),
                 'linked': bool(raw.get('LinkedFaceType') or raw.get('LinkedFaceGrpIds')),
                 'raw_layout_code': raw.get('LinkedFaceType'), 'partners': partners}
 
@@ -109,24 +116,46 @@ def entry_evidence(text, name):
     return {'status': status, 'evidence': rows, 'conditions_evaluated': False}
 
 
+def _diagnostics(result):
+    """Lexical triage only; preserve source text and never create production."""
+    captured = {e['text'] for e in result['entry']['evidence']}
+    rows = []
+    for unknown in result['unknowns']:
+        # M2 retained blocked cards as one whole-text unknown. Keep that original
+        # text in source_rules_text and expose each line with its source index.
+        parts = ([unknown['text']] if 'source_index' in unknown else
+                 unknown['text'].splitlines() or [''])
+        for index, text in enumerate(parts, 1):
+            kind = ('entry_clause' if text in captured else
+                    'possible_mana_unrecognized' if re.search(r'\b(?:add|mana)\b', text, re.I) else 'other')
+            rows.append(dict(unknown, text=text, source_index=unknown.get('source_index', index), kind=kind))
+    result['unknowns'] = rows
+    result['production_diagnostic'] = (
+        'no_recognized_production' if not result['abilities'] else
+        'recognized_with_possible_mana_unknown' if any(u['kind']=='possible_mana_unrecognized' for u in rows) else
+        'recognized_with_entry_or_other_unknowns' if rows else 'recognized_without_unknowns')
+    return result
+
+
 def mana_facts(card, binding):
     """Preserve each unknown ability alongside recognized alternatives."""
     text = card.get('rules_text') or ''
     land = 'Land' in (card.get('types') or '').split()
     option = bool(binding['linked'] and (land or any(p['land'] for p in binding['partners'])))
     result = {'title_id': card['title_id'], 'name': card['name'], 'is_land': land,
+              'source_rules_text': text,
               'binding': binding, 'linked_or_modal_land_option': option,
               'full_land_copy': land and not (binding['linked'] and binding['primary'] != 1),
               'entry': entry_evidence(text, card['name']), 'abilities': [], 'unknowns': []}
     if not land:
         if option:
             result['unknowns'].append({'reason': 'linked_or_modal_land_option_not_full_land', 'text': text})
-        return result
+        return _diagnostics(result)
     if card.get('anomaly_count') or binding['linked'] or re.search(r'^Choose (?:one|two|one or more)\b', text, re.M):
         result['unknowns'].append({'reason': 'canonical_anomaly' if card.get('anomaly_count') else
                                   'linked_or_modal_face', 'text': text})
         result['entry'] = {'status': 'unknown', 'evidence': result['entry']['evidence'], 'conditions_evaluated': False}
-        return result
+        return _diagnostics(result)
     for subtype in binding['subtypes']:
         if subtype in BASIC_OUTPUTS:
             result['abilities'].append({'status': 'confirmed', 'output': [BASIC_OUTPUTS[subtype]],
@@ -134,7 +163,13 @@ def mana_facts(card, binding):
                                         'basis': 'exact structural SubType enum; intrinsic production', 'remainder': ''})
     single = r'\{([WUBRGC])\}'
     pattern = re.compile(r'^\{T\}: Add (' + single + r'(?: or ' + single + r')?|one mana of any color)\.')
-    for line in text.splitlines():
+    three = re.compile(r'^\{T\}: Add \{[WUBRGC]\}, \{[WUBRGC]\}, or \{[WUBRGC]\}\.$')
+    for index, line in enumerate(text.splitlines(), 1):
+        if three.fullmatch(line):
+            result['abilities'].append({'status': 'confirmed', 'output': re.findall(r'\{([WUBRGC])\}', line),
+                'alternatives': True, 'any_color': False, 'text': line,
+                'basis': 'exact tap-only three-alternative output clause', 'remainder': ''})
+            continue
         match = pattern.match(line)
         if match:
             remainder = line[match.end():]
@@ -143,10 +178,16 @@ def mana_facts(card, binding):
                 'alternatives': ' or ' in match[1], 'any_color': match[1] == 'one mana of any color',
                 'text': line, 'basis': 'exact tap-only output clause', 'remainder': remainder})
         else:
-            result['unknowns'].append({'reason': 'outside_M2_exact_mana_shapes', 'text': line})
+            result['unknowns'].append({'reason': 'outside_M2_exact_mana_shapes', 'text': line, 'source_index': index})
     if not result['abilities'] and not result['unknowns']:
         result['unknowns'].append({'reason': 'no_text_or_intrinsic_production', 'text': text})
-    return result
+    if (not result['entry']['evidence'] and binding.get('entry_source_complete')
+            and result['abilities'] and not result['unknowns']
+            and all(a['status']=='confirmed' for a in result['abilities'])
+            and (text.strip() or (binding.get('basic') and binding.get('no_visible_abilities')))):
+        result['entry']['status'] = 'no_entry_clause'
+        result['entry']['absence_basis'] = 'complete bound structure and fully recognized text, or empty-text basic with no visible abilities; not guaranteed untapped'
+    return _diagnostics(result)
 
 
 def colored_pips(rows):
