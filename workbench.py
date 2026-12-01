@@ -282,6 +282,16 @@ def parser() -> argparse.ArgumentParser:
     review.add_argument("--timings", action="store_true", help="opt-in observations, never performance-dependent decisions")
     review.set_defaults(func=review_deck_command)
 
+    mana = sub.add_parser('mana-sources', help='opt-in read-only mana facts and land-drop report')
+    mana.add_argument('deck', type=Path)
+    mana.add_argument('--structural-store', type=Path, required=True)
+    mana.add_argument('--input-format', choices=('arena-text', 'arena-id-json'), default='arena-text')
+    # Import only on dispatch; existing commands retain their implementations.
+    def mana_command(args):
+        from services.mana_source_report import command
+        return command(args)
+    mana.set_defaults(func=mana_command)
+
     normalize = sub.add_parser(
         "normalize", help="resolve and render a canonical Arena decklist"
     )
