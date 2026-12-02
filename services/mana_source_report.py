@@ -66,6 +66,7 @@ def build_report(rows, unresolved, bindings):
                                  'recognized_with_entry_or_other_unknowns','recognized_without_unknowns')}
     unknown_kinds = {k:0 for k in ('entry_clause','possible_mana_unrecognized','other')}
     condition_families, composition_outcomes = {}, {}
+    production_conditions = {k:0 for k in ('life_payment','additional_generic_mana','spending_restricted','damage')}
     assessment_scope = {'conditional':0, 'not_applicable':0, 'unknown':0}
     lands, options, facts, unknown = 0, 0, [], []
     for row in main:
@@ -85,6 +86,10 @@ def build_report(rows, unresolved, bindings):
             scope = ('conditional' if family in CONDITIONAL_FAMILIES else
                      'not_applicable' if outcome=='not_applicable' else 'unknown')
             assessment_scope[scope] += n
+            production_conditions['life_payment'] += n * any(a.get('activation_cost',{}).get('life_payment',0)>0 for a in f['abilities'])
+            production_conditions['additional_generic_mana'] += n * any(a.get('activation_cost',{}).get('generic_mana',0)>0 for a in f['abilities'])
+            production_conditions['spending_restricted'] += n * any('spending_restriction' in a for a in f['abilities'])
+            production_conditions['damage'] += n * any('damage_effect' in a for a in f['abilities'])
             diagnostics[f['production_diagnostic']]+=n
             for u in f['unknowns']:
                 unknown_kinds[u['kind']]+=n
@@ -108,6 +113,8 @@ def build_report(rows, unresolved, bindings):
             'diagnostic_note':'Possible mana is lexical triage, not production; other does not establish non-mana. no_entry_clause is not guaranteed untapped. Counts cover full main-deck land copies.',
             'unresolved_cards':unresolved,'land_facts':facts,
             'land_drop':probabilities(size,lands,complete=missing==0),
+            'production_condition_copies':production_conditions,
+            'production_condition_note':'Overlapping distinct full main-deck land copies, not mana amounts or affordability. Partial sources are not net available mana or reliable casting capacity.',
             'entry_condition_summary': {'family_copies':condition_families,
                 'composition_outcome_copies':composition_outcomes,
                 'assessment_scope_copies':assessment_scope,

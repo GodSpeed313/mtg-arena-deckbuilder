@@ -62,7 +62,7 @@ class ManaSourceTests(unittest.TestCase):
             self.assertFalse(f['abilities'],text);self.assertTrue(f['unknowns'])
 
     def test_known_and_unknown_abilities_coexist(self):
-        f=example('White Lotus Hideout','{T}: Add {C}.\n{1}, {T}: Add one mana of any color.')
+        f=example('Unreviewed costly land','{T}: Add {C}.\n{2}, {T}: Add one mana of any color.')
         self.assertEqual(len(f['abilities']),1);self.assertEqual(len(f['unknowns']),1)
         self.assertFalse(example('Anomaly','{T}: Add {G}.',anomaly_count=1)['abilities'])
 

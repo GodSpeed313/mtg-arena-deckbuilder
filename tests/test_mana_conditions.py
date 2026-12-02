@@ -170,7 +170,7 @@ class ManaConditionTests(unittest.TestCase):
         rows=[entering,side]
         bindings=SimpleNamespace(bind=lambda c:next(r['binding'] for r in rows if r['card'] is c))
         report=build_report(rows,[],bindings)
-        self.assertEqual(report['mana_sources_version'],'mana-sources.3')
+        self.assertEqual(report['mana_sources_version'],'mana-sources.3.2')
         self.assertEqual(report['entry_condition_summary']['family_copies'],{'check':2})
         self.assertEqual(report['entry_condition_summary']['composition_outcome_copies'],{'insufficient_qualifying_cards':2})
         self.assertEqual(report['land_facts'][0]['entry_condition']['composition']['actual_entry_state'],'not evaluated')

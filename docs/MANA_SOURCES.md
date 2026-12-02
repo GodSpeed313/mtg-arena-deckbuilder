@@ -115,3 +115,35 @@ Focused tests: `python -B -m unittest tests.test_mana_sources tests.test_mana_co
 Historical integration remains explicitly configured as described above.
 No production restrictions/costs, utility, battlefield simulation, scoring or
 colored-source probabilities are added.
+
+## M3.2 production details (`mana-sources.3.2`)
+
+The finite reviewed literal catalogs in `mana_production_restrictions.py` add
+partial production only for the observed tap/pay-one-life and generic-one/tap
+output clauses. This is not a general cost grammar. Unsupported costs, output
+shapes, quoted/granted text and linked/anomalous evidence remain unknown.
+
+Affected ability records add `activation_cost` (verbatim cost, tap requirement,
+generic mana, life payment, affordability not evaluated), `source_provenance`
+(title, source printing and one-based line index), and `unresolved_remainder`.
+Supported remainder prefixes additionally add `spending_restriction` (verbatim
+text and OR-separated purposes with explicit type/subtype/supertype predicates)
+or `damage_effect` (amount, recipient, verbatim text). Damage is an effect, not
+a life-payment cost. Neither affordability nor spending legality is evaluated.
+
+Original `text`, `remainder`, and every existing ability's confirmed/partial
+status remain unchanged. New costly abilities are always partial, even with an
+empty remainder. Unapproved trailing conditions remain explicitly unresolved;
+a costly line with such a remainder also stays in unknown-line diagnostics.
+Chosen-type restrictions are not interpreted. Structuring a remainder never
+makes a partial line fully recognized for entry purposes.
+
+M3.1 entry evidence, `no_entry_clause`, families and composition records are
+computed before production enrichment and retained unchanged. Existing default
+commands do not invoke this opt-in feature. Land-drop models are unchanged.
+`production_condition_copies` counts distinct full main-deck land copies with
+life payment, additional generic mana, structured spending restriction or damage.
+These overlapping categories are not mana amounts, affordability, net available
+mana or reliable casting capacity. Existing per-color and any-color counts still
+deduplicate copies; separate abilities are retained (including all three White
+Lotus Hideout abilities). Any-color remains separate from fixed-color counts.

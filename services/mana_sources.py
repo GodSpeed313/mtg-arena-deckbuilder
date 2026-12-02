@@ -8,7 +8,7 @@ from pathlib import Path
 import re
 import sqlite3
 
-VERSION = "mana-sources.3"
+VERSION = "mana-sources.3.2"
 BASIC_OUTPUTS = {"Plains": "W", "Island": "U", "Swamp": "B", "Mountain": "R", "Forest": "G"}
 ASSUMPTIONS = ["random order", "no mulligans", "no extra draws",
                "no Arena BO1 hand smoothing", "land count from type lines",
@@ -136,7 +136,9 @@ def _diagnostics(result):
         'recognized_with_entry_or_other_unknowns' if rows else 'recognized_without_unknowns')
     from services.mana_conditions import entry_condition
     result['entry_condition'] = entry_condition(result)
-    return result
+    # Freeze M3.1 entry semantics before adding production details or partial outputs.
+    from services.mana_production_restrictions import enrich_production
+    return enrich_production(result)
 
 
 def mana_facts(card, binding):
