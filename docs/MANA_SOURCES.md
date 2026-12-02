@@ -71,3 +71,47 @@ size but invalidate a definitive land count, so probabilities remain unknown.
 Exact printing failures never silently substitute a different printing. Reports
 still complete with unresolved cards and unknown land abilities. These facts
 are not eligibility, colored-source probabilities, scores or recommendations.
+
+## M3.1 entry conditions (opt-in version `mana-sources.3`)
+
+The additive `entry_condition` field describes one exact reviewed entry family,
+parameters, verbatim complete rules text, matched character offsets and source
+identity. The finite literal catalog lives in `services/mana_conditions.py`.
+Matching uses complete rules text, including both sentences of shock/reveal
+clauses. Only the reviewed standalone keyword prefixes Hexproof and Hideaway 4
+are allowed before a clause. Near misses, nested/granted clauses, additional
+conflicting entry clauses, incomplete evidence and linked/anomalous faces stay
+unknown. Existing entry evidence, production abilities, unknown lines and
+probabilities are retained; the only existing top-level value changed is version.
+
+Families are always tapped; basic-count (Basic supertype and Land type); check
+(structural land subtypes); fast/slow (exact other-land battlefield thresholds);
+early-turn (explicit window); shock (optional entry life cost); and reveal
+(exact card predicate, without an assumed Land type). A recognized family does
+not interpret unrelated remaining text. Unsupported predicates remain unknown.
+
+Each reported land adds a `composition` record. Recognized conditional families
+retain these assessment outcomes:
+`composition_support_present`, `insufficient_qualifying_cards`, `unknown`, or
+`not_composition_dependent`. The first only establishes resolved main-deck
+composition support, never actual condition satisfaction. Qualifying copies
+are deduplicated across subtype alternatives and exclude one entering copy.
+Sideboard/commander cards do not count. Unresolved, linked, incomplete or
+potentially type-changing evidence remains uncertain unless enough reliable
+qualifying copies are already present. Changeling and lexical type-change
+indicators withhold certainty; they do not implement type-changing rules.
+
+Always-tapped and supported `no_entry_clause` descriptions receive
+`not_applicable`. Fast, slow, early-turn and shock families retain
+`not_composition_dependent`; unknown entry families remain `unknown`.
+The summary adds `assessment_scope_copies`: mutually exclusive `conditional`,
+`not_applicable` and `unknown` counts that sum to resolved full land copies.
+A conditional land with an unknown assessment still counts as conditional. Both the family and composition records always state
+`actual_entry_state: "not evaluated"` and `conditions_evaluated: false`.
+`entry_condition_summary` counts families and outcomes by full main-deck land
+copies. It does not replace the legacy entry or unknown-line counts.
+
+Focused tests: `python -B -m unittest tests.test_mana_sources tests.test_mana_conditions -v`.
+Historical integration remains explicitly configured as described above.
+No production restrictions/costs, utility, battlefield simulation, scoring or
+colored-source probabilities are added.

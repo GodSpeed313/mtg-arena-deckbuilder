@@ -4,6 +4,7 @@ from pathlib import Path
 import re
 
 from services.exporter import import_arena_deck
+from services.mana_conditions import composition_assessment, CONDITIONAL_FAMILIES
 from services.mana_sources import (VERSION, StructuralBindings, sources, file_hash,
                                    mana_facts, colored_pips, probabilities)
 
@@ -64,6 +65,8 @@ def build_report(rows, unresolved, bindings):
     diagnostics = {k:0 for k in ('no_recognized_production','recognized_with_possible_mana_unknown',
                                  'recognized_with_entry_or_other_unknowns','recognized_without_unknowns')}
     unknown_kinds = {k:0 for k in ('entry_clause','possible_mana_unrecognized','other')}
+    condition_families, composition_outcomes = {}, {}
+    assessment_scope = {'conditional':0, 'not_applicable':0, 'unknown':0}
     lands, options, facts, unknown = 0, 0, [], []
     for row in main:
         card=row['card']; binding=bindings.bind(card); f=mana_facts(card,binding); n=row['quantity']
@@ -71,9 +74,17 @@ def build_report(rows, unresolved, bindings):
             options+=n
         if not f['is_land'] and not f['linked_or_modal_land_option']:
             continue
+        f['entry_condition']['composition'] = composition_assessment(f, row, main, missing, bindings)
         f.update(quantity=n,arena_id=row['arena_id']);facts.append(f)
         if f['full_land_copy']:
             lands+=n;entries[f['entry']['status']]+=n
+            family = f['entry_condition']['family']
+            outcome = f['entry_condition']['composition']['outcome']
+            condition_families[family] = condition_families.get(family, 0) + n
+            composition_outcomes[outcome] = composition_outcomes.get(outcome, 0) + n
+            scope = ('conditional' if family in CONDITIONAL_FAMILIES else
+                     'not_applicable' if outcome=='not_applicable' else 'unknown')
+            assessment_scope[scope] += n
             diagnostics[f['production_diagnostic']]+=n
             for u in f['unknowns']:
                 unknown_kinds[u['kind']]+=n
@@ -96,7 +107,12 @@ def build_report(rows, unresolved, bindings):
             'production_diagnostic_copies':diagnostics,'unknown_line_copy_counts':unknown_kinds,
             'diagnostic_note':'Possible mana is lexical triage, not production; other does not establish non-mana. no_entry_clause is not guaranteed untapped. Counts cover full main-deck land copies.',
             'unresolved_cards':unresolved,'land_facts':facts,
-            'land_drop':probabilities(size,lands,complete=missing==0)}
+            'land_drop':probabilities(size,lands,complete=missing==0),
+            'entry_condition_summary': {'family_copies':condition_families,
+                'composition_outcome_copies':composition_outcomes,
+                'assessment_scope_copies':assessment_scope,
+                'scope':'full main-deck land copies', 'actual_entry_state':'not evaluated',
+                'meaning':'Composition support is not actual condition satisfaction; legacy entry and unknown fields are retained.'}}
 
 
 def report_file(deck, database, structural, input_format='arena-text'):
